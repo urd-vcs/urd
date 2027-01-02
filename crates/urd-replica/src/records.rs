@@ -216,6 +216,34 @@ impl<T: Transport, M: ClusterMap> ReplicatedObjects<T, M> {
         slice: &[(Vec<u8>, Vec<u8>)],
         writes: usize,
     ) -> Result<Decided, StoreError> {
+        let until = tokio::time::Instant::now() + self.inner.config.contention;
+        let mut wait = Duration::from_millis(1);
+        loop {
+            let (decider, set, conflict) = self.decide_run(run, slice).await?;
+            let prefix: Vec<(Vec<u8>, Vec<u8>)> = slice[..set.len()].to_vec();
+            if prefix.is_empty() {
+                return Ok((set, conflict));
+            }
+            match self.copy_run(run, decider, prefix, writes).await {
+                Ok(()) => return Ok((set, conflict)),
+                // Another writer's value may be provisional on the owners: its writer
+                // commits it, or fails, and the decider then says which.
+                Err(StoreError::Failed(_)) if tokio::time::Instant::now() + wait < until => {
+                    tokio::time::sleep(wait).await;
+                    wait = (wait * 2).min(Duration::from_millis(64));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    /// Has the first owner of `run` that answers set `slice` provisional: that decider,
+    /// the records it set, and the first conflict it found.
+    async fn decide_run(
+        &self,
+        run: &Run,
+        slice: &[(Vec<u8>, Vec<u8>)],
+    ) -> Result<(NodeId, Vec<SetOnce>, Option<StoreError>), StoreError> {
         let mut failures = Vec::new();
         let mut answered = None;
         for &decider in &run.owners {
@@ -235,27 +263,22 @@ impl<T: Transport, M: ClusterMap> ReplicatedObjects<T, M> {
                 failures.join("; ")
             )));
         };
-        let prefix: Vec<(Vec<u8>, Vec<u8>)> = slice[..set.len()].to_vec();
-        if prefix.is_empty() {
-            return Ok((set, conflict));
-        }
-        self.copy_run(run, decider, prefix, writes).await?;
-        Ok((set, conflict))
+        Ok((decider, set, conflict))
     }
 
     /// Asks `decider` to set `slice` provisional, as [`decide`](Self::decide) does; while
-    /// it holds another value of a record provisional, asks again, for [`grace`] at most: a
-    /// writer of that value may be under way, and its commit turns the refusal into a
-    /// conflict. Past that, the value is taken for one a failed write left, and the next
+    /// it holds another value of a record provisional, asks again, for [`contention`] at
+    /// most: a writer of that value may be under way, and its commit turns the refusal into
+    /// a conflict. Past that, the value is taken for one a failed write left, and the next
     /// owner may overrule it.
     ///
-    /// [`grace`]: crate::Config::grace
+    /// [`contention`]: crate::Config::contention
     async fn decide_waiting(
         &self,
         decider: NodeId,
         slice: &[(Vec<u8>, Vec<u8>)],
     ) -> Result<Decided, Verdict<std::convert::Infallible>> {
-        let until = tokio::time::Instant::now() + self.inner.config.grace;
+        let until = tokio::time::Instant::now() + self.inner.config.contention;
         let mut wait = Duration::from_millis(1);
         loop {
             match self.decide(decider, slice).await {

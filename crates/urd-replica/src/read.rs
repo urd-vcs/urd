@@ -101,10 +101,12 @@ impl<T: Transport, M: ClusterMap> ReplicatedObjects<T, M> {
             foreign: None,
         };
         let fallbacks = placed.fallbacks.into_iter();
-        let fallbacks: Vec<NodeId> = fallbacks
-            .filter(|n| !reading.candidates.contains(n))
-            .collect();
-        reading.candidates.extend(fallbacks);
+        let fallbacks = fallbacks.chain(self.old_fallbacks(&placement, id));
+        for node in fallbacks {
+            if !reading.candidates.contains(&node) {
+                reading.candidates.push(node);
+            }
+        }
         let request = Request::Get {
             repo: self.inner.repo,
             ns: ns.clone(),
@@ -249,7 +251,8 @@ impl<T: Transport, M: ClusterMap> ReplicatedObjects<T, M> {
     }
 
     /// Writes the object of `frame` back to `lacking`, the owners that answered without a
-    /// copy that checks, on a task of its own.
+    /// copy that checks, on a task of its own, once the grace passed: a write of the object
+    /// may be on its way to them still, and its writer, not the repair, should find it new.
     pub(crate) fn repair(&self, ns: &Namespace, lacking: &[NodeId], frame: &[u8]) {
         if lacking.is_empty() {
             return;
@@ -263,8 +266,9 @@ impl<T: Transport, M: ClusterMap> ReplicatedObjects<T, M> {
                 hint: None,
             };
             let transport = self.inner.transport.clone();
-            let timeout = self.inner.config.timeout;
+            let (timeout, grace) = (self.inner.config.timeout, self.inner.config.grace);
             tokio::spawn(async move {
+                tokio::time::sleep(grace).await;
                 // A repair that fails is done again by the next read that meets the lack.
                 let _ = tokio::time::timeout(timeout, transport.call(node, request)).await;
             });
@@ -293,7 +297,8 @@ impl<T: Transport, M: ClusterMap> ReplicatedObjects<T, M> {
                 for node in self.old_owners(&placement, Key::Object(*id)) {
                     nodes.push(node);
                 }
-                for node in placed.fallbacks {
+                let fallbacks = placed.fallbacks.into_iter();
+                for node in fallbacks.chain(self.old_fallbacks(&placement, *id)) {
                     if !nodes.contains(&node) {
                         nodes.push(node);
                     }

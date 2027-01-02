@@ -150,6 +150,28 @@ impl Placement {
         old
     }
 
+    /// The fallbacks of `key` of `repo` in the maps before this one, newest map first,
+    /// each once: up to `fallbacks` in each, after its `replicas` owners. A write for an
+    /// owner that did not answer may have left its copy on one of them, still there until
+    /// that node moved what it holds.
+    pub fn old_fallbacks(
+        &self,
+        repo: &RepoKey,
+        key: Key<'_>,
+        (replicas, fallbacks): (usize, usize),
+    ) -> Vec<NodeId> {
+        let mut old = Vec::new();
+        for placement in self.before.iter().rev() {
+            let replicas = replicas.min(placement.len()).max(1);
+            for node in placement.place(repo, key, replicas, fallbacks).fallbacks {
+                if !old.contains(&node) {
+                    old.push(node);
+                }
+            }
+        }
+        old
+    }
+
     /// The store nodes, in the map's order.
     pub fn nodes(&self) -> impl Iterator<Item = NodeId> + '_ {
         self.nodes.iter().map(|node| node.id)

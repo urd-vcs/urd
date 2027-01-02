@@ -56,7 +56,8 @@
 //! node joins, drains or leaves, writes go to the owners of the new map at once, and the
 //! store nodes move what they hold to them ([`crate::moving`]). Until the old maps are
 //! dropped, a read asks a key's owners in the new map, then its owners in each old map,
-//! then the fallbacks; and it answers "absent" only if, in each map, fewer than `W` of the
+//! then the fallbacks of the new map and of each old one, where a write for an owner that
+//! did not answer may have left its copy; and it answers "absent" only if, in each map, fewer than `W` of the
 //! key's owners did not answer: a key acknowledged under any of them is found.
 //!
 //! # Records
@@ -149,6 +150,11 @@ pub struct Config {
     /// How long a write with its `W` copies waits for its first owner's answer. 100 ms by
     /// default.
     pub grace: Duration,
+    /// How long a writer of records waits while another writer's value of a record is
+    /// provisional where it sets its own, at the decider or at the owners it copies to,
+    /// before it takes that value for one a failed write left: longer than a write of
+    /// records takes. 2 s by default.
+    pub contention: Duration,
 }
 
 impl Default for Config {
@@ -161,6 +167,7 @@ impl Default for Config {
             hedge_high: Duration::from_millis(2),
             timeout: Duration::from_secs(30),
             grace: Duration::from_millis(100),
+            contention: Duration::from_secs(2),
         }
     }
 }
@@ -304,6 +311,17 @@ impl<T: Transport, M: ClusterMap> ReplicatedObjects<T, M> {
             return Vec::new();
         }
         placement.old_owners(&self.inner.repo, key, self.inner.config.replicas)
+    }
+
+    /// The fallbacks of the object `id` in the maps before `placement`'s whose keys are
+    /// still moving: a copy written for an owner that did not answer may be there.
+    pub(crate) fn old_fallbacks(&self, placement: &Placement, id: Hash) -> Vec<NodeId> {
+        if placement.before().is_empty() || planted!(self.inner.bug, OldOwnersForgotten) {
+            return Vec::new();
+        }
+        let config = &self.inner.config;
+        let sizes = (config.replicas, config.fallbacks);
+        placement.old_fallbacks(&self.inner.repo, Key::Object(id), sizes)
     }
 
     /// How many owners of `key` did not answer, among `silent`, in the first map before

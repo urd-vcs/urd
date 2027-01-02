@@ -58,7 +58,7 @@
 //! close pass alone; each object stored marks its leaf of the digests stale, once durable;
 //! and the copies it found damaged are neither served nor counted.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -601,18 +601,7 @@ impl<E: Env> StoreNode<E> {
                 return frames.iter().map(|_| kept(error.clone())).collect();
             }
         }
-        let puts = parsed
-            .into_iter()
-            .zip(frames)
-            .map(|(parsed, frame)| async move {
-                let (ty, id, object) = parsed.map_err(Kept::Bad)?;
-                match local.put_frame_in(ns, ty, id, object, frame.to_vec()).await {
-                    Ok(put) => Ok((id, put)),
-                    Err(error) if error.is_refusal() => Err(Kept::Bad(error)),
-                    Err(error) => Err(Kept::Failed(error)),
-                }
-            });
-        let answers = futures_util::future::join_all(puts).await;
+        let answers = put_frames(local, ns, parsed, frames).await;
         let Some(keeper) = keeper else {
             return answers
                 .into_iter()
@@ -711,6 +700,65 @@ impl<E: Env> StoreNode<E> {
                 let _ = self.mark_damaged(keeper, repo, local, ns, *id).await;
             }
         }
+    }
+}
+
+/// Puts the objects of `parsed`, unframed from `frames`, into `ns` of `local`: for each, its
+/// id and answer, or what became of its frame. An object met twice in one call is put at its
+/// first frame, and its later frames after it: answered as puts of an object already there
+/// if the first is durable, put on their own if not. So a call that merges a writer's put
+/// with a repair that followed it answers the writer first, as two calls in that order
+/// would.
+async fn put_frames<E: Env>(
+    local: &Local<E>,
+    ns: &Namespace,
+    parsed: Vec<Unframed>,
+    frames: &[Arc<[u8]>],
+) -> Vec<Result<(Hash, Put), Kept>> {
+    let mut seen = BTreeSet::new();
+    let (mut first, mut later) = (Vec::new(), Vec::new());
+    for (at, (parsed, frame)) in parsed.into_iter().zip(frames).enumerate() {
+        match &parsed {
+            Ok((_, id, _)) if !seen.insert(*id) => later.push((at, parsed, frame)),
+            _ => first.push((at, parsed, frame)),
+        }
+    }
+    let puts = first
+        .into_iter()
+        .map(|(at, parsed, frame)| async move { (at, put_frame(local, ns, parsed, frame).await) });
+    let mut answers: Vec<Option<Result<(Hash, Put), Kept>>> = frames.iter().map(|_| None).collect();
+    let mut durable = BTreeSet::new();
+    for (at, answer) in futures_util::future::join_all(puts).await {
+        if let Ok((id, _)) = &answer {
+            durable.insert(*id);
+        }
+        answers[at] = Some(answer);
+    }
+    for (at, parsed, frame) in later {
+        let answer = match &parsed {
+            Ok((_, id, _)) if durable.contains(id) => Ok((*id, Put::AlreadyThere)),
+            _ => put_frame(local, ns, parsed, frame).await,
+        };
+        if let Ok((id, _)) = &answer {
+            durable.insert(*id);
+        }
+        answers[at] = Some(answer);
+    }
+    answers.into_iter().flatten().collect()
+}
+
+/// Puts the object of `parsed`, unframed from `frame`, into `ns` of `local`.
+async fn put_frame<E: Env>(
+    local: &Local<E>,
+    ns: &Namespace,
+    parsed: Unframed,
+    frame: &[u8],
+) -> Result<(Hash, Put), Kept> {
+    let (ty, id, object) = parsed.map_err(Kept::Bad)?;
+    match local.put_frame_in(ns, ty, id, object, frame.to_vec()).await {
+        Ok(put) => Ok((id, put)),
+        Err(error) if error.is_refusal() => Err(Kept::Bad(error)),
+        Err(error) => Err(Kept::Failed(error)),
     }
 }
 

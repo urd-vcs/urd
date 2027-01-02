@@ -1,16 +1,17 @@
 //! Reads: hedged after the delay, falling through on absence, repairing an owner that lacked
-//! a copy, and refusing a copy that does not hash to its id.
+//! a copy, refusing a copy that does not hash to its id, and finding a copy kept for an owner
+//! as the map changes.
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::support::{Cluster, Object, in_sim, repo, settle};
+use crate::support::{Cluster, Object, caller, in_sim, node, repo, settle};
 use urd_env::{Env, File, Fs, OpenOptions};
-use urd_replica::Config;
+use urd_replica::{Config, FixedMap, Key, Map, Member, NodeId, Placement, ReplicatedObjects};
 use urd_store::{Namespace, ObjectBackend};
 
 /// Stores `object` on the nodes `on` alone, directly.
-async fn put_on(cluster: &Cluster, on: &[urd_replica::NodeId], object: &Object) {
+async fn put_on(cluster: &Cluster, on: &[NodeId], object: &Object) {
     let frame: Arc<[u8]> = whole(object).into();
     for &n in on {
         let answers = cluster
@@ -269,5 +270,73 @@ fn a_frame_of_a_newer_type_is_not_damage() {
             cluster.board.newer(owner, false);
         }
         assert_eq!(cluster.holders(Namespace::PUBLIC, object.id).await.len(), 3);
+    });
+}
+
+/// The map of the store nodes `1..=count`, node `i` in the failure domain `d{i}`.
+fn map_of(epoch: u64, count: u64) -> Map {
+    let members = (1..=count)
+        .map(|n| Member::store(node(n), 100, format!("d{n}")))
+        .collect();
+    Map::new(epoch, members).unwrap()
+}
+
+#[test]
+fn a_copy_kept_for_an_owner_is_found_as_the_map_changes_and_then_moved_to_the_owners() {
+    in_sim(21, |env| async move {
+        // Nine nodes run; the first map holds five of them, the next all nine.
+        let cluster = Cluster::start(&env, 9, 9).await;
+        let (old, new) = (map_of(1, 5), map_of(2, 9));
+        let (before, after) = (Placement::new(&old), Placement::new(&new));
+        let config = Config::default();
+        let place = |placement: &Placement, object: &Object| {
+            placement.place(&repo(), Key::Object(object.id), 3, config.fallbacks)
+        };
+        // Objects whose owners stay, with a fallback in the first map that is neither an
+        // owner nor a fallback in the next: a write for owners that did not answer left its
+        // only copies there.
+        let found: Vec<(Object, Vec<NodeId>)> = (0..1000)
+            .map(|n| Object::numbered(n, 100))
+            .filter_map(|object| {
+                let (was, is) = (place(&before, &object), place(&after, &object));
+                let mut owners = (was.owners.clone(), is.owners.clone());
+                owners.0.sort_unstable();
+                owners.1.sort_unstable();
+                let kept: Vec<NodeId> = was
+                    .fallbacks
+                    .iter()
+                    .copied()
+                    .filter(|n| !is.owners.contains(n) && !is.fallbacks.contains(n))
+                    .collect();
+                (owners.0 == owners.1 && !kept.is_empty()).then_some((object, kept))
+            })
+            .take(2)
+            .collect();
+        for (object, kept) in &found {
+            put_on(&cluster, kept, object).await;
+        }
+        let moving = new.clone().with_before(vec![old]);
+        let store = |map: Map| {
+            let transport = cluster.board.transport(caller());
+            ReplicatedObjects::new(repo(), transport, FixedMap::new(map), Config::default())
+        };
+        // A read finds the first, and gives it to its owners; the second is only looked for.
+        let (read, object) = (&found[0].0, &found[1].0);
+        let got = store(moving.clone()).get(read.id).await.unwrap();
+        assert_eq!(got.map(|found| found.bytes), Some(read.bytes.clone()));
+        let during = store(moving.clone());
+        let held = during.has_many_in(Namespace::PUBLIC, &[object.id]).await;
+        assert_eq!(held.unwrap(), [true]);
+        for n in 1..=9 {
+            let transport = cluster.board.transport(node(n));
+            let timeout = Duration::from_secs(5);
+            let node = cluster.node(node(n));
+            node.move_to(&moving, &transport, (3, timeout))
+                .await
+                .unwrap();
+        }
+        // The old map dropped: the owners hold the object now.
+        let got = store(new).get(object.id).await.unwrap();
+        assert_eq!(got.map(|found| found.bytes), Some(object.bytes.clone()));
     });
 }

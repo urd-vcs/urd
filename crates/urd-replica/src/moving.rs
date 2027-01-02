@@ -2,10 +2,12 @@
 //!
 //! When a node joins the placement, drains or leaves it, the owners of some keys change.
 //! Writes go to the owners of the new map at once; what was written before sits on the
-//! owners of the old one, whom readers still ask (see [Reading an
-//! object](crate::replicated#reading-an-object)) while the old map is kept. Each store node
-//! then moves what it holds: for each object and committed record whose owners changed,
-//! every owner of the new map is asked whether it holds it, and given it if not. Once a
+//! owners of the old one, and on its fallbacks for an owner that did not answer, whom
+//! readers still ask (see [Reading an object](crate::replicated#reading-an-object)) while
+//! the old map is kept. Each store node then moves what it holds: for each object and
+//! committed record whose owners changed, or that it holds without being one of its
+//! owners, as a fallback does, every owner of the new map is asked whether it holds it, and
+//! given it if not. Once a
 //! node moved everything, it records so in the directory, and once every node of the old
 //! maps did, the old maps are dropped: every key held anywhere when the moves began, an
 //! owner's copy or a copy kept for one, is then on every one of its new owners. A key whose
@@ -77,7 +79,9 @@ struct Targets {
 
 impl Targets {
     /// The owners of `key` in the map, but this node, if they are not its owners in every
-    /// map before it; none if they are.
+    /// map before it, or if this node is not one of them; none if they are and it is. A
+    /// node that holds a key it does not own keeps it for an owner: as the map changed, the
+    /// readers may stop asking it once the old maps are dropped.
     fn of(&self, key: Key<'_>) -> Vec<NodeId> {
         let mut by_map = self
             .placement
@@ -87,7 +91,7 @@ impl Targets {
         let same = |owners: Vec<NodeId>| {
             owners.len() == now.len() && owners.iter().all(|node| now.contains(node))
         };
-        if by_map.all(same) {
+        if now.contains(&self.me) && by_map.all(same) {
             return Vec::new();
         }
         now.into_iter().filter(|node| *node != self.me).collect()

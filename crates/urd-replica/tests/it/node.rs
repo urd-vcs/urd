@@ -1,6 +1,6 @@
-//! A store node: what it keeps survives a power cut once answered, a frame that fails its
-//! check is refused, a repository never named is never made, and hints are kept and
-//! handed back.
+//! A store node: what it keeps survives a power cut once answered, an object twice in one
+//! call is stored at its first frame, a frame that fails its check is refused, a repository
+//! never named is never made, and hints are kept and handed back.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -164,6 +164,31 @@ fn what_a_node_answered_survives_a_power_cut() {
         .unwrap();
         sim.run().unwrap();
     }
+}
+
+#[test]
+fn an_object_twice_in_one_put_is_stored_at_its_first_frame() {
+    in_sim(43, |env| async move {
+        let store = StoreNode::open(env, node(1), Path::new("/n"), Options::default())
+            .await
+            .unwrap();
+        let (one, two) = (Object::numbered(1, 100), Object::numbered(2, 100));
+        let frames = [whole(&one), whole(&two), whole(&one), whole(&one)];
+        let answers = store
+            .put(&repo(), Namespace::PUBLIC, &frames, None)
+            .await
+            .unwrap();
+        let answers: Vec<Put> = answers.into_iter().map(Result::unwrap).collect();
+        assert_eq!(
+            answers,
+            [
+                Put::Stored,
+                Put::Stored,
+                Put::AlreadyThere,
+                Put::AlreadyThere
+            ]
+        );
+    });
 }
 
 #[test]
