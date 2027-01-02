@@ -25,7 +25,7 @@ use common::signin::{
     Refused, add, add_key, create_repo, delete_repo, failure, grant, list_repos, list_trashed,
     mint, purge_repo, rename_repo, restore_repo, set_public, sign_in,
 };
-use common::{Running, folder_with, read_file, run};
+use common::{Running, folder_with, run};
 use connectrpc::ErrorCode;
 use urd_auth::{Op, Repos, Rights, Token};
 use urd_engine::{RefName, RefRules, RepoApi, TransportKind};
@@ -175,8 +175,8 @@ fn a_deleted_repository_answers_every_call_as_a_name_the_server_does_not_hold() 
             web.reference(&main_ref()).await.unwrap().unwrap().head,
             head
         );
-        let ada_file = read_file(&users::users_dir(&dir).join("ada.toml")).unwrap();
-        assert!(String::from_utf8(ada_file).unwrap().contains("# web"));
+        let ada_user = running.admin().user("ada").await.unwrap();
+        assert!(ada_user.grants.contains_key("web"), "{ada_user:?}");
         with(&running, "web", &ada).refs(None, 10).await.unwrap();
     });
 }
@@ -651,18 +651,16 @@ fn a_purge_removes_the_repository_its_group_and_its_grants_and_frees_its_names()
         }
         assert!(!entries(&repos).contains(&id), "{:?}", entries(&repos));
         assert_eq!(entries(&tmp), Vec::<String>::new());
-        // No user's file names it.
-        for user in ["ada", "bob", "carol"] {
-            let file = read_file(&users::users_dir(&dir).join(format!("{user}.toml"))).unwrap();
-            let file = String::from_utf8(file).unwrap();
-            assert!(!file.contains(&id), "{user}: {file}");
-        }
         // Its names are free: a repository made by its old name is a new one.
         let again = create_repo(&admin, "web", false, &[]).await.unwrap();
         let site = create_repo(&admin, "site", false, &[]).await.unwrap();
         assert!(again != id && site != id);
-        // The server stops cleanly, and starts again on the folder.
+        // The server stops cleanly. No user names the repository purged.
         running.stop().await;
+        for (user, entry) in users::stored(&RealEnv::new(), &dir).await.unwrap() {
+            assert!(!entry.contains(&id), "{user}: {entry}");
+        }
+        // And the server starts again on the folder.
         let running = Running::start(&dir).await;
         running.client("web").refs(None, 10).await.unwrap();
     });
@@ -769,5 +767,25 @@ fn the_commands_of_the_program_change_the_folder_through_its_server_or_on_it() {
         assert_eq!(admin::purge(&env, &dir, "guide").await.ok(), on_folder);
         let (names, _) = admin::list(&env, &dir).await.unwrap();
         assert_eq!(names, ["mono"]);
+    });
+}
+
+#[test]
+fn a_repository_restored_as_soon_as_its_delete_is_answered_opens() {
+    run(async {
+        let (_scratch, dir) = folder_with(&Config::default(), &["mono"]).await;
+        let running = Running::start_known(&dir).await;
+        let admin = running.client("mono");
+        // Each delete closes the repository, which the server's watch of the registry
+        // closes too: the restore and the call after it find it closed, whichever ran.
+        for n in 0..20 {
+            let name = format!("life/{n}");
+            create_repo(&admin, &name, false, &[]).await.unwrap();
+            running.client(&name).refs(None, 1).await.unwrap();
+            delete_repo(&admin, &name).await.unwrap();
+            restore_repo(&admin, &name).await.unwrap();
+            running.client(&name).refs(None, 1).await.unwrap();
+        }
+        running.stop().await;
     });
 }
