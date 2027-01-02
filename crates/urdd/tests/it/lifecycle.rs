@@ -769,3 +769,23 @@ fn the_commands_of_the_program_change_the_folder_through_its_server_or_on_it() {
         assert_eq!(names, ["mono"]);
     });
 }
+
+#[test]
+fn a_repository_restored_as_soon_as_its_delete_is_answered_opens() {
+    run(async {
+        let (_scratch, dir) = folder_with(&Config::default(), &["mono"]).await;
+        let running = Running::start_known(&dir).await;
+        let admin = running.client("mono");
+        // Each delete closes the repository, which the server's watch of the registry
+        // closes too: the restore and the call after it find it closed, whichever ran.
+        for n in 0..20 {
+            let name = format!("life/{n}");
+            create_repo(&admin, &name, false, &[]).await.unwrap();
+            running.client(&name).refs(None, 1).await.unwrap();
+            delete_repo(&admin, &name).await.unwrap();
+            restore_repo(&admin, &name).await.unwrap();
+            running.client(&name).refs(None, 1).await.unwrap();
+        }
+        running.stop().await;
+    });
+}

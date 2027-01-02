@@ -116,6 +116,13 @@ pub(crate) struct Repos<E: Env, A> {
     making: tokio::sync::Mutex<()>,
     /// The repositories whose purge runs on a task of the set.
     purging: Mutex<std::collections::BTreeSet<RepoId>>,
+    /// The repositories closing alone: out of the table, their locks not yet free. A
+    /// repository may be closed by two at once, the call that deleted it and the watch of
+    /// the registry; and opened again as soon as it is restored: each waits for the closing
+    /// under way, told by `closed`.
+    closing: Mutex<std::collections::BTreeSet<RepoId>>,
+    /// Told at the end of each closing alone.
+    closed: tokio::sync::Notify,
     /// Set at the stop: nothing opens after it.
     stopping: AtomicBool,
     /// Set at the start of the stop: the feed of a repository opened after is closed.
@@ -201,6 +208,8 @@ impl<E: Env, A: RepoApi + 'static> Repos<E, A> {
             one: tokio::sync::Mutex::new(()),
             making: tokio::sync::Mutex::new(()),
             purging: Mutex::default(),
+            closing: Mutex::default(),
+            closed: tokio::sync::Notify::new(),
             stopping: AtomicBool::new(false),
             watches_ended: AtomicBool::new(false),
             engine,
@@ -324,6 +333,8 @@ impl<E: Env, A: RepoApi + 'static> Repos<E, A> {
     /// Opens the repository `id`, if it is live, unless it is open, or the stop began.
     async fn open_now(&self, id: RepoId) -> Result<(), OpenFailure> {
         let _one = self.one.lock().await;
+        // No closing begins while `one` is held, and one under way needs it no more.
+        self.closing_ended(id).await;
         if self.stopping.load(Ordering::SeqCst) {
             return Err(OpenFailure::Stopping);
         }
@@ -529,12 +540,15 @@ impl<E: Env, A: RepoApi + 'static> Repos<E, A> {
     async fn close_now(&self, id: RepoId) {
         let held = {
             let _one = self.one.lock().await;
-            self.open
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .remove(&id)
+            let held = lock(&self.open).remove(&id);
+            if held.is_some() {
+                lock(&self.closing).insert(id);
+            }
+            held
         };
         let Some(held) = held else {
+            // Closed, or closing: returns once its locks are free.
+            self.closing_ended(id).await;
             return;
         };
         held.feed.close();
@@ -548,6 +562,22 @@ impl<E: Env, A: RepoApi + 'static> Repos<E, A> {
             );
         }
         Self::shut(&held, until).await;
+        drop(held);
+        lock(&self.closing).remove(&id);
+        self.closed.notify_waiters();
+    }
+
+    /// Returns once no closing alone of the repository `id` is under way.
+    async fn closing_ended(&self, id: RepoId) {
+        loop {
+            let closed = self.closed.notified();
+            tokio::pin!(closed);
+            closed.as_mut().enable();
+            if !lock(&self.closing).contains(&id) {
+                return;
+            }
+            closed.await;
+        }
     }
 
     /// Deletes the repository `id`, live, to the trash ([`lifecycle::delete`]), then
