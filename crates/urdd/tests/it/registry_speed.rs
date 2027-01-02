@@ -119,13 +119,15 @@ fn makings_and_removals_through_a_cluster_of_three() {
         }
         let admin_b = admin(b, &token);
         admin_b.add_user("ada", "urdd").await.unwrap();
-        let mut removals = Vec::new();
+        let (mut grants, mut removals) = (Vec::new(), Vec::new());
         for n in 0..ROUNDS {
             let repo = format!("r{n}");
+            let begun = Instant::now();
             admin_b
                 .grant_user("ada", &repo, Access::Op(Op::Write), "urdd")
                 .await
                 .unwrap();
+            grants.push(begun.elapsed());
             let begun = Instant::now();
             admin_b
                 .grant_user("ada", &repo, Access::None, "urdd")
@@ -133,20 +135,21 @@ fn makings_and_removals_through_a_cluster_of_three() {
                 .unwrap();
             removals.push(begun.elapsed());
         }
-        // A call on a node whose copy is current: the same read through c, of a repository
-        // another node holds, as a server alone answers it.
-        let reads = client(c, "r0", &admin_token(c).await);
-        let mut calls = Vec::new();
-        for _ in 0..ROUNDS * 10 {
-            let begun = Instant::now();
-            let _ = reads.caller().await;
-            calls.push(begun.elapsed());
-        }
-        let (making, removal, call) = (median(makings), median(removals), median(calls));
+        // A call on a node whose copy is current: a read of a repository the node holds.
+        let token = admin_token(c).await;
+        create_repo(&client(c, "x", &token), "own", false, &[])
+            .await
+            .unwrap();
+        let call = calls(&client(c, "own", &token)).await;
+        let (making, grant, removal) = (median(makings), median(grants), median(removals));
         println!(
             "making through a node of three          median {:>8.3} ms   budget 5 ms: {}",
             ms(making),
             within(making, Duration::from_millis(5))
+        );
+        println!(
+            "grant given through a node of three     median {:>8.3} ms",
+            ms(grant)
         );
         println!(
             "grant taken away through a node of three median {:>8.3} ms   budget 10 ms: {}",
@@ -159,6 +162,29 @@ fn makings_and_removals_through_a_cluster_of_three() {
         );
     });
     three.stop();
+    // The same call on a server alone, for comparison.
+    let servers = runtime();
+    let (_scratch, dir) = servers.block_on(common::folder_with(&Config::default(), &["own"]));
+    let running = servers.block_on(common::Running::start(&dir));
+    let alone = runtime().block_on(calls(&running.client("own")));
+    println!(
+        "the same call on a server alone         median {:>8.3} ms",
+        ms(alone)
+    );
+    servers.block_on(running.stop());
+}
+
+/// The median time of a read of the caller's rights through `client`, of 10 times
+/// [`ROUNDS`] after one to warm.
+async fn calls(client: &RemoteClient) -> Duration {
+    client.caller().await.unwrap();
+    let mut times = Vec::new();
+    for _ in 0..ROUNDS * 10 {
+        let begun = Instant::now();
+        client.caller().await.unwrap();
+        times.push(begun.elapsed());
+    }
+    median(times)
 }
 
 /// Writes `bytes` to the file `path`.
