@@ -1,7 +1,8 @@
 //! The transport of the store's calls over the cluster's links: each request of
 //! [`urd_replica::message`] is a call of `urd.store.v1.Store`, on the one connection of
 //! HTTP/2 this node keeps to each store node, over TLS both ways with the nodes'
-//! certificates, at the address the directory gives for the node.
+//! certificates, at the address the directory gives for the node. Calls that can be
+//! merged wait in lanes while others of their kind are on their way ([`super::batch`]).
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -13,6 +14,7 @@ use urd_env::Env;
 use urd_replica::message::{Request, Response, Set};
 use urd_replica::{NodeId, Transport, Unreachable};
 
+use super::batch::{LaneKey, Lanes};
 use super::convert;
 use super::map::DirectoryMap;
 use super::pb;
@@ -37,6 +39,8 @@ struct Inner<E: Env> {
     map: DirectoryMap,
     /// The client of each store node, at the address it was opened for.
     clients: Mutex<BTreeMap<NodeId, (String, Client)>>,
+    /// The calls waiting to be merged.
+    lanes: Lanes,
 }
 
 impl<E: Env> Clone for LinkTransport<E> {
@@ -63,6 +67,7 @@ impl<E: Env> LinkTransport<E> {
                 node,
                 map,
                 clients: Mutex::new(BTreeMap::new()),
+                lanes: Lanes::default(),
             }),
         }
     }
@@ -101,6 +106,42 @@ impl<E: Env> LinkTransport<E> {
 
 impl<E: Env> Transport for LinkTransport<E> {
     async fn call(&self, node: NodeId, request: Request) -> Result<Response, Unreachable> {
+        let queued = match self.inner.lanes.queue(node, request) {
+            Ok(queued) => queued,
+            Err(request) => return self.send(node, request).await,
+        };
+        if let Some(lane) = queued.start {
+            // On a task of its own: a caller that gives up its call stops no other.
+            drop(tokio::spawn(self.clone().send_lane(lane)));
+        }
+        queued.answer.await.unwrap_or_else(|_| {
+            Err(Unreachable {
+                node,
+                why: "the merged call was dropped".to_owned(),
+            })
+        })
+    }
+}
+
+impl<E: Env> LinkTransport<E> {
+    /// Sends the merged calls of `lane` until none waits.
+    async fn send_lane(self, lane: LaneKey) {
+        let node = lane.node();
+        while let Some(mut batch) = self.inner.lanes.take(&lane) {
+            let request = std::mem::replace(&mut batch.request, Request::Hints);
+            let answer = self.send(node, request).await;
+            let alone = batch.answer(answer).into_iter().map(|(request, to)| {
+                let this = &self;
+                async move {
+                    let _ = to.send(this.send(node, request).await);
+                }
+            });
+            futures_util::future::join_all(alone).await;
+        }
+    }
+
+    /// Sends `request` to `node` in a call of its own.
+    async fn send(&self, node: NodeId, request: Request) -> Result<Response, Unreachable> {
         let client = self.client(node)?;
         call(&client, request).await.map_err(|error| Unreachable {
             node,

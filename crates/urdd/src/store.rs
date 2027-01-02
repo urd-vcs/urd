@@ -29,6 +29,7 @@
 //! node applies it, and each store node applies the directory's state again at each start
 //! and at each change, so a change stopped part way is finished by the nodes.
 
+mod batch;
 mod convert;
 mod links;
 mod map;
