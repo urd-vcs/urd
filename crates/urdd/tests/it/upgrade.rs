@@ -162,7 +162,12 @@ async fn old_folder<E: Env>(env: &E, dir: &Path) -> (BTreeMap<String, RepoId>, H
         text.push('\n');
     }
     write(env, &dir.join(folder::REVOKED_FILE), text.as_bytes()).unwrap();
-    env.fs().sync_fs(dir).unwrap();
+    // Durable whole before a power cut, where the system can sync it at once: the
+    // simulation, and Linux. Elsewhere no power is cut.
+    match env.fs().sync_fs(dir) {
+        Err(error) if error.kind() == std::io::ErrorKind::Unsupported => {}
+        synced => synced.unwrap(),
+    }
     (ids, held)
 }
 
