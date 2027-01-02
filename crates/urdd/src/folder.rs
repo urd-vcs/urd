@@ -10,9 +10,9 @@
 //! | `serving` | the addresses of the server that holds the folder, for the commands that ask it to make or list repositories |
 //! | `tmp/` | repositories being made, moved into `repos/` once whole, and being removed |
 //! | `repos/` | the data of the repositories this server holds: `repos/<id>/` (see [`crate::registry`]) |
-//! | `cluster/` | the server's node of a cluster: its certificate and key, and the authority's (see [`urd_ca::store`]); and its replica of the cluster's directory, made at its first start, a cluster of one for a server alone (see [`urd_raft::cluster`]), which holds the registry: the records of the repositories, the users and the revoked tokens (see [`crate::copies`]) |
+//! | `cluster/` | the server's node of a cluster: its certificate and key, and the authority's (see [`urd_ca::store`]); and its replica of the cluster's directory, made at its first start, a cluster of one for a server alone (see [`urd_raft::cluster`]), which holds the registry: the records of the repositories, the users and the revoked tokens (see `crate::copies`) |
 //! | `users/` | the users of a folder made by an older version (see [`crate::users`]): imported into the directory at the first start of this one, then read no more |
-//! | `imported` | the mark of that import (see [`crate::copies::import`]) |
+//! | `imported` | the mark of that import (see `crate::copies::import`) |
 //!
 //! **A repository** `repos/<id>/` is laid out as the `.urd` directory of a local
 //! repository, without a working copy: its stores in `store/`, the directory `urd-local`
@@ -32,7 +32,7 @@
 //! Its id never changes, and its name is a line of its record: a name is no directory, so
 //! one name may be the start of another (`ada` and `ada/web`). A folder made before
 //! repositories had ids, with a directory per component of each name, is converted at its
-//! first start, in place, as [`prepare`] says.
+//! first start, in place, by the import of its registry into its directory.
 //!
 //! **Whoever reads `root.key` makes tokens the server takes**: `urdd token mint` reads it,
 //! with no server, and so do the commands that ask a server to make or list repositories.
@@ -44,7 +44,7 @@
 //! record and first grants are written in the directory, in one transaction, and the
 //! marker removed (see [`crate::making`]). A crash leaves either nothing in `repos/`, or a
 //! repository being made, which the next start removes if the directory holds no record
-//! of it ([`crate::holding`]), or a whole one: never a half-made repository that a call
+//! of it (`crate::holding`), or a whole one: never a half-made repository that a call
 //! reaches.
 
 use std::fmt;
@@ -649,7 +649,7 @@ pub async fn find<E: Env>(
 ///
 /// A cut before the move leaves `tmp/<id>/`, which the next start clears; after it, a
 /// repository being made, which the next start removes unless the directory holds its
-/// record ([`crate::holding`]).
+/// record (`crate::holding`).
 ///
 /// # Errors
 ///

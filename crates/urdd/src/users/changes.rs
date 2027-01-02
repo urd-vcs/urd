@@ -299,7 +299,8 @@ pub async fn list<E: Env>(env: &E, dir: &Path) -> Result<Vec<String>, UsersError
 ///
 /// # Errors
 ///
-/// As [`add_in`]; and as [`read`].
+/// [`UsersError::Invalid`] for a name that is none; [`UsersError::Exists`] if the user is
+/// there; [`UsersError::Failed`] if the server or the directory fails; and as [`read`].
 pub async fn add<E: Env>(env: &E, dir: &Path, name: &str, by: &str) -> Result<User, UsersError> {
     UserName::new(name)?;
     match admin::reach(env, dir).await.map_err(failed)? {
@@ -321,7 +322,9 @@ pub async fn add<E: Env>(env: &E, dir: &Path, name: &str, by: &str) -> Result<Us
 ///
 /// # Errors
 ///
-/// As [`key_of`] and [`add_key_in`]; and as [`read`].
+/// [`UsersError::Invalid`] if the line is no key of a type accepted, or the scope is not
+/// valid; [`UsersError::NoUser`]; [`UsersError::Exists`] if the user holds the key;
+/// [`UsersError::Failed`] if the server or the directory fails; and as [`read`].
 pub async fn add_key<E: Env>(
     env: &E,
     dir: &Path,
@@ -352,7 +355,8 @@ pub async fn add_key<E: Env>(
 ///
 /// # Errors
 ///
-/// As [`remove_key_in`]; and as [`read`].
+/// [`UsersError::NoUser`]; [`UsersError::NoKey`]; [`UsersError::Failed`] if the server or
+/// the directory fails; and as [`read`].
 pub async fn remove_key<E: Env>(
     env: &E,
     dir: &Path,
@@ -379,7 +383,9 @@ pub async fn remove_key<E: Env>(
 ///
 /// # Errors
 ///
-/// As [`grant_in`]; and as [`read`].
+/// [`UsersError::NoUser`]; [`UsersError::Invalid`] for a repository the registry does not
+/// hold, or a grant that is not valid; [`UsersError::Failed`] if the server or the
+/// directory fails; and as [`read`].
 pub async fn grant<E: Env>(
     env: &E,
     dir: &Path,

@@ -1,7 +1,7 @@
 //! What an older version wrote in a data folder, before its registry was in its directory:
 //! a repository's stores with its record beside them, `repos/<id>/repo.toml`; and what the
 //! import of such a folder leaves in its directory. For the tests of the import
-//! ([`crate::copies::import`]); nothing of this version writes such a folder.
+//! (`crate::copies::import`); nothing of this version writes such a folder.
 
 use std::collections::BTreeMap;
 use std::path::Path;

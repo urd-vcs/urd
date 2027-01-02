@@ -13,13 +13,13 @@
 //!   holds**: the token is refused as unauthenticated, at the next call.
 //!
 //! The roster is a copy of the users the cluster's directory holds, one entry per user,
-//! built from it and kept by following it ([`crate::copies`]): every change of a user, by
+//! built from it and kept by following it (`crate::copies`): every change of a user, by
 //! the service of users or by a command of the program, is one transaction of the
 //! directory, which every node's roster takes as its node applies it. A refusal is given
 //! only after the node read the directory linearizably and found it still so, so a user or
 //! a key added through another node is never refused at the next call; and a change that
 //! takes rights away is answered only once every node's roster holds it (see
-//! [`crate::copies`]). The files of `users/` are read no more once imported into the
+//! `crate::copies`). The files of `users/` are read no more once imported into the
 //! directory.
 //!
 //! A key's scope may be the repositories a user made (`+created:<user>`): at each call, those
@@ -98,7 +98,8 @@ impl Roster {
     ///
     /// # Errors
     ///
-    /// [`UsersError::Folder`] if the folder can't be read; [`UsersError::Failed`] if the
+    /// [`UsersError::Folder`](crate::users::UsersError::Folder) if the folder can't be
+    /// read; [`UsersError::Failed`](crate::users::UsersError::Failed) if the
     /// server or the directory fails.
     pub async fn load<E: urd_env::Env>(
         env: &E,

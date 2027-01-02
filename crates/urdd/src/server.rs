@@ -248,7 +248,7 @@ impl<E: Env> Server<E> {
     /// and key of TLS if it names them, and its node of the cluster if it serves one
     /// (`cluster.listen`). A folder of an older version has its records, its users' files
     /// and its list of revoked tokens read too, to import into its directory once it
-    /// opened ([`crate::copies::import`]).
+    /// opened (`crate::copies::import`).
     ///
     /// # Errors
     ///

@@ -1,13 +1,13 @@
 //! The admin service, `urd.admin.v1.Admin`: make a repository, list them, and the rest of
 //! their life; the users and the revoked tokens; remove a node of the cluster. And its
 //! client, with the commands that use it or, when no server holds the folder, work on the
-//! folder's directory themselves ([`crate::alone`]): on a server alone only, as the
+//! folder's directory themselves (`crate::alone`): on a server alone only, as the
 //! registry of a node of a cluster is the cluster's.
 //!
 //! A call needs an admin token of every repository. The server also serves the service on a
 //! listener of its own, bound to a loopback address (the configuration refuses any other),
 //! and refuses a call from any peer that is not on the loopback. A command finds it at the
-//! address the server wrote in the data folder ([`folder::SERVING_FILE`]), and mints its
+//! address the server wrote in the data folder ([`crate::folder::SERVING_FILE`]), and mints its
 //! own token with the folder's key.
 
 use std::future::Future;

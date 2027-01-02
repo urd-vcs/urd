@@ -10,7 +10,7 @@
 //!    of its data; its name; each first grant, in its user's entry; and, if its name is
 //!    another repository's old name, that repository's record without it: conditional on
 //!    each as the copy read it, so that of two makings of one name at once, one fails and
-//!    is refused (see [`crate::copies`]);
+//!    is refused (see `crate::copies`);
 //! 3. the marker is removed.
 //!
 //! A cut before 2 leaves a repository with its marker, which no record names: the next
@@ -131,7 +131,7 @@ pub(crate) async fn make<E: Env>(
 }
 
 /// Makes the repository `making` in the data folder of a server alone, `dir`, which no
-/// server holds, on the folder's directory ([`crate::alone`]), as `urdd repo create` does.
+/// server holds, on the folder's directory (`crate::alone`), as `urdd repo create` does.
 /// Gives its id.
 ///
 /// # Errors

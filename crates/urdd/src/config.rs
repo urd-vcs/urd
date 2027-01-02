@@ -27,7 +27,7 @@
 //! | `repos.trash_days` | integer | 30 | how many days a deleted repository stays in the trash, restorable, before the server purges it, at most 3,650 (see [`crate::lifecycle`]) |
 //! | `cluster.listen` | string | none | the address the node serves its cluster on: links with the other nodes, and joins on the node of the authority (see [`crate::cluster`]). None: no cluster served |
 //! | `cluster.cert_ttl` | string | `7d` | how long the certificates of nodes that this node's authority makes last, from `1h` to `30d`: each node renews its own at two thirds of its life |
-//! | `cluster.copy_lease` | string | `2s` | how long a node answers calls from its copy of the registry after it last knew it current, from `1s` to `60s`: past it, the node refuses calls until it caught up, and a change that takes rights away is answered once every node holds it or lost its lease (see [`crate::copies`]) |
+//! | `cluster.copy_lease` | string | `2s` | how long a node answers calls from its copy of the registry after it last knew it current, from `1s` to `60s`: past it, the node refuses calls until it caught up, and a change that takes rights away is answered once every node holds it or lost its lease (see `crate::copies`) |
 //!
 //! `tls` gives both keys or neither. Without it the server speaks plain HTTP, which it does
 //! only on a loopback address unless told otherwise at its start (see

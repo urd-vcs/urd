@@ -3,7 +3,7 @@
 //! too long.
 //!
 //! Each change is one transaction of the cluster's directory, made from the node's copy of
-//! the registry and conditional on what it read ([`crate::copies`]): the repository's
+//! the registry and conditional on what it read (`crate::copies`): the repository's
 //! record, and the names it takes or frees. A call sees a change once it is durable in the
 //! directory; a change that takes rights away (a delete, a purge, a repository made
 //! private) is answered once every node serving calls holds it, or can answer no call
@@ -12,7 +12,7 @@
 //! is made again from the record as the first left it.
 //!
 //! The server that holds a repository's data closes it when it is deleted or its purge
-//! begins, wherever the change was made ([`crate::repos`]).
+//! begins, wherever the change was made (`crate::repos`).
 //!
 //! # Delete, and restore
 //!

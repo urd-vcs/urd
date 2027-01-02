@@ -9,12 +9,12 @@
 //! server's resolver finds the repository by, `id:<id>`, and its id, which the guard checks
 //! the token against beside the name ([`urd_auth::Target::Known`]).
 //!
-//! The names are those of the server's copy of the registry ([`crate::copies`]): a name
+//! The names are those of the server's copy of the registry (`crate::copies`): a name
 //! the copy does not hold is looked up again once the copy was read again from the
 //! directory, so that a repository made through another node is found at the next call.
-//! And a call is answered only from a copy known current: [`Ready`] refuses it, as
+//! And a call is answered only from a copy known current: `Ready` refuses it, as
 //! `unavailable`, while the copy lags past its lease. A refusal of the guard is given only
-//! from a copy read again ([`Synced`]).
+//! from a copy read again (`Synced`).
 //!
 //! **A call that gave an old name** is answered with the header [`MOVED_TO`], the name the
 //! repository has now, if the guard let the call through ([`urd_rpc::Passed`]): its token
@@ -140,7 +140,7 @@ fn asked<B>(request: &Request<B>) -> Option<String> {
 
 /// The interceptor that refuses a call, as `unavailable`, while the server's copy of the
 /// registry lags the directory past its lease and can't catch up in time (see
-/// [`crate::copies`]).
+/// `crate::copies`).
 pub(crate) struct Ready(pub(crate) Arc<Copies>);
 
 #[connectrpc::async_trait]

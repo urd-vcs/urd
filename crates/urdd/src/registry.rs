@@ -3,7 +3,7 @@
 //!
 //! A repository's data lives in `repos/<id>/` of the server that holds it, its id 128
 //! random bits written as 32 lowercase hexadecimal digits ([`RepoId`]), drawn when it is
-//! made and never changed. Its record, in the cluster's directory (see [`crate::copies`];
+//! made and never changed. Its record, in the cluster's directory (see `crate::copies`;
 //! `repos/<id>/repo.toml` in a folder of an older version, imported once), holds its id
 //! again, its name, whether it is public, who made it, and when; once it was renamed or
 //! deleted, its old names and when it was deleted; and the node that holds its data:
@@ -31,7 +31,7 @@
 //! | `holder` | the node of the server whose folder holds its data, in hexadecimal: in the copy the cluster's directory holds, never in a folder's file |
 //!
 //! **The records are the registry's table of names.** Every node serving calls holds the
-//! table in memory, built from the directory and kept by its watch ([`crate::copies`]).
+//! table in memory, built from the directory and kept by its watch (`crate::copies`).
 //! A name is taken once: each name is a key of the directory, and each making, renaming,
 //! deleting, restoring and purge is one transaction conditional on the keys it read, so
 //! that of two changes of one name at once, through one node or two, one fails and is
@@ -42,7 +42,7 @@
 //!
 //! | State | What says it | Calls that reach it |
 //! |---|---|---|
-//! | being made | the empty file `pending` in its directory, and no record | none: a start that finds it removes it ([`crate::holding`]) |
+//! | being made | the empty file `pending` in its directory, and no record | none: a start that finds it removes it (`crate::holding`) |
 //! | live | neither `deleted` nor `purging` | every call, by its name or an old name ([`Registry::resolve`]) |
 //! | in the trash | `deleted` | its restoring and its purge alone, by its name ([`Registry::trashed`]); to every other call it is not there |
 //! | being purged | `purging` | none: the server that holds it finishes its purge, at a start if it was cut short ([`crate::lifecycle`]) |

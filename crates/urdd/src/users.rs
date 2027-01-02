@@ -1,6 +1,6 @@
 //! The users of a server: who signs in with an SSH key, and what each may do.
 //!
-//! Each user is an entry of the registry, in the cluster's directory ([`crate::copies`]):
+//! Each user is an entry of the registry, in the cluster's directory (`crate::copies`):
 //! every node serving calls holds them all in memory ([`crate::roster`]), and every change
 //! of one, by the service of users or by `urdd user`, is one transaction of the directory,
 //! conditional on the user as it read it. A folder of an older version held each user as a
@@ -71,7 +71,7 @@
 //!
 //! A change that takes rights away — a grant lowered or removed, a users right or a key
 //! removed, a key's scope narrowed or its cap lowered — is answered once every node serving
-//! calls holds it (see [`crate::copies`]).
+//! calls holds it (see `crate::copies`).
 //!
 //! The users sign in only at the addresses the server knows as its own:
 //! `[login] addresses` in `urdd.toml`, or else the DNS names of its certificate of TLS. A
