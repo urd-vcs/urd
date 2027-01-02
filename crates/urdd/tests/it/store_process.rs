@@ -24,6 +24,7 @@ use crate::meta::runtime;
 use crate::meta_process::{address_of, log_of, serve_logged};
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::sync::Arc;
@@ -33,6 +34,7 @@ use std::time::Duration;
 use urd_auth::{Op, Repos, Token};
 use urd_engine::{Error, LandRequest, RefName, RefRules, Refusal, RepoApi as _, WorkspaceName};
 use urd_env::RealEnv;
+use urd_replica::message::{Listing, Set, SetRoot};
 use urd_replica::{ClusterMap as _, NodeId, Request, Response, Transport as _};
 use urd_rpc::RemoteClient;
 use urd_types::id::ChangesetId;
@@ -133,7 +135,6 @@ impl Programs {
 
     /// The logs of every program, for a failure's message.
     pub(crate) fn logs(&self) -> String {
-        use std::fmt::Write as _;
         let mut all = String::new();
         for log in &self.logs {
             let _ = write!(all, "== {}\n{}", log.display(), log_of(log));
@@ -353,6 +354,16 @@ async fn read_back(repo: &RemoteClient, landed: &[(String, Vec<u8>)]) -> Vec<Str
     wrong
 }
 
+/// What the rounds of each of `nodes` did, for a failure's message.
+async fn rounds_of(transport: &LinkTransport<RealEnv>, nodes: &[NodeId]) -> String {
+    let mut all = String::new();
+    for node in nodes {
+        let metrics = transport.call(*node, Request::Entropy).await;
+        let _ = writeln!(all, "rounds of {node}: {metrics:?}");
+    }
+    all
+}
+
 /// Waits until no store node holds a hint: gives what each held last if they never drain.
 async fn hints_drained(transport: &LinkTransport<RealEnv>, nodes: &[NodeId]) -> Option<String> {
     let mut last = BTreeMap::new();
@@ -378,7 +389,7 @@ async fn roots(
     transport: &LinkTransport<RealEnv>,
     (node, peer): (NodeId, NodeId),
     epoch: u64,
-) -> Option<Vec<urd_replica::message::SetRoot>> {
+) -> Option<Vec<SetRoot>> {
     match transport.call(node, Request::Sets { peer, epoch }).await {
         Ok(Response::Sets(mut sets)) => {
             sets.sort_by(|a, b| (a.repo.as_bytes(), &a.set).cmp(&(b.repo.as_bytes(), &b.set)));
@@ -386,6 +397,59 @@ async fn roots(
         }
         _ => None,
     }
+}
+
+/// The records of the set of `root` that the store nodes `x` and `y` list apart, and what
+/// each holds of them, for a failure's message.
+async fn records_apart(
+    transport: &LinkTransport<RealEnv>,
+    root: &SetRoot,
+    (x, y): (NodeId, NodeId),
+) -> String {
+    let listed = |node, peer| async move {
+        let mut all = BTreeMap::new();
+        for start in (0..=u16::MAX).step_by(256) {
+            let request = Request::Ids {
+                repo: root.repo,
+                set: root.set.clone(),
+                peer,
+                leaves: (start..=start.saturating_add(255)).collect(),
+            };
+            match transport.call(node, request).await {
+                Ok(Response::Ids(Listing::Records(leaves))) => {
+                    all.extend(leaves.into_iter().flatten());
+                }
+                other => return Err(format!("{other:?}")),
+            }
+        }
+        Ok(all)
+    };
+    let (ours, theirs) = match (listed(x, y).await, listed(y, x).await) {
+        (Ok(ours), Ok(theirs)) => (ours, theirs),
+        (ours, theirs) => return format!("\nlistings: {ours:?} against {theirs:?}"),
+    };
+    let keys: Vec<Vec<u8>> = ours
+        .keys()
+        .chain(theirs.keys())
+        .filter(|key| ours.get(*key) != theirs.get(*key))
+        .cloned()
+        .collect();
+    let mut told = format!("\n{} records listed apart", keys.len());
+    for key in keys.iter().take(20) {
+        let held = |node| {
+            transport.call(
+                node,
+                Request::GetRecords {
+                    repo: root.repo,
+                    keys: vec![key.clone()],
+                },
+            )
+        };
+        let (here, there) = (held(x).await, held(y).await);
+        let key = String::from_utf8_lossy(key);
+        let _ = write!(told, "\n{key}: {here:?} against {there:?}");
+    }
+    told
 }
 
 /// Waits until each two store nodes hold the same of what both own, as rounds bring them
@@ -405,6 +469,13 @@ async fn converged(node: &Node<RealEnv>, transport: &LinkTransport<RealEnv>) -> 
                 if ours.is_none() || ours != theirs {
                     same = false;
                     last = format!("{x} and {y}: {ours:?} against {theirs:?}");
+                    let apart = ours.iter().flatten().find(|root| {
+                        matches!(root.set, Set::Records(_))
+                            && !theirs.iter().flatten().any(|other| other == *root)
+                    });
+                    if let Some(root) = apart {
+                        last.push_str(&records_apart(transport, root, (*x, *y)).await);
+                    }
                 }
             }
         }
@@ -452,6 +523,7 @@ fn a_store_program_killed_under_load_loses_nothing_and_catches_up_once_back() {
         .into_iter()
         .flat_map(|client| runtime.block_on(client).unwrap())
         .collect();
+    eprintln!("lands under load: {}", landed.len());
     assert!(
         landed.len() > CLIENTS * 3,
         "too few lands: {}",
@@ -469,7 +541,10 @@ fn a_store_program_killed_under_load_loses_nothing_and_catches_up_once_back() {
     let drained = runtime.block_on(hints_drained(&transport, &nodes));
     assert_eq!(drained, None, "{}", programs.logs());
     let differ = runtime.block_on(converged(&observer, &transport));
-    assert_eq!(differ, None, "{}", programs.logs());
+    if differ.is_some() {
+        let rounds = runtime.block_on(rounds_of(&transport, &nodes));
+        panic!("{differ:?}\n{rounds}\n{}", programs.logs());
+    }
     // Read back again once every node holds all: as a clone would, from any of them.
     for n in 1..=3 {
         programs.kill(n);
